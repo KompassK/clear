@@ -63,6 +63,55 @@ body {
 }
 .cell { width: 40px; height: 40px; }
 
+/* ── Calm end (no more moves) ────────────────────────────────────────────── */
+#calm-msg {
+  display: none;
+  opacity: 0;
+  transition: opacity 1.2s ease;
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+  margin-bottom: 20px;
+  text-align: center;
+}
+#reset-btn {
+  display: none;
+  opacity: 0;
+  transition: opacity 1.2s ease;
+  margin-top: 28px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.55);
+  color: var(--ink-strong);
+  padding: 11px 34px;
+  box-shadow: 0 1px 3px rgba(92, 76, 56, 0.14);
+  -webkit-appearance: none;
+  appearance: none;
+  touch-action: manipulation;
+  animation: float 4.5s ease-in-out infinite;
+}
+#reset-btn:active { background: rgba(255, 255, 255, 0.8); }
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-6px); }
+}
+
+/* ── Soft colour-transition flash ────────────────────────────────────────── */
+#flash {
+  position: fixed;
+  inset: 0;
+  z-index: 600;
+  pointer-events: none;
+  opacity: 0;
+  background: transparent;
+}
+
 /* ── Piece tray ──────────────────────────────────────────────────────────── */
 #tray {
   display: flex;
@@ -213,8 +262,10 @@ body {
 </div>
 
 <div id="task-line"></div>
+<div id="calm-msg">no more moves</div>
 <div id="board"></div>
 <div id="tray" style="display:none"></div>
+<button id="reset-btn" onclick="resetGame()">reset</button>
 <div id="ghost"></div>
 <button id="end-game-btn" style="display:none" onclick="endGameEarly()">End Game</button>
 
@@ -240,6 +291,9 @@ body {
 </div>
 
 <!-- Goodbye screen -->
+<!-- Soft colour-transition flash -->
+<div id="flash"></div>
+
 <div id="goodbye-screen" style="display:none">
   <div class="goodbye-title">Block Puzzle</div>
   <div class="goodbye-msg">See you next time.</div>
@@ -321,7 +375,8 @@ let slots         = [];
 let drag          = null;
 let over          = null;
 let dead          = false;
-let score         = 0;            // dormant — not displayed, not driving progression
+let score         = 0;            // reused as internal cleared-cell counter (never displayed)
+let colorIndex    = 0;            // index into PIECE_COLORS — all live blocks share one colour
 let currentMode   = 'breathe';    // fixed — no mode selection
 let gameStartTime = null;
 
@@ -334,11 +389,38 @@ let targetScore      = Infinity;  // dormant — completion screen never trigger
 
 // ── Piece helpers ─────────────────────────────────────────────────────────────
 
+function currentColor() { return PIECE_COLORS[colorIndex % PIECE_COLORS.length]; }
+
 function rnd() {
   const pool  = PIECE_DEFS.slice(0, 23); // breathe pool
   const cells = pool[Math.floor(Math.random() * pool.length)];
-  const color = PIECE_COLORS[Math.floor(Math.random() * PIECE_COLORS.length)];
-  return { cells, color };
+  return { cells, color: currentColor() };
+}
+
+// ── Placeability helpers ──────────────────────────────────────────────────────
+function pieceCanFitAnywhere(cells) {
+  for (let r = 0; r < SZ; r++)
+    for (let c = 0; c < SZ; c++)
+      if (canFit(cells, r, c)) return true;
+  return false;
+}
+function anySlotFits() {
+  return slots.some(s => s && pieceCanFitAnywhere(s.cells));
+}
+function existsPlaceablePiece() {
+  return PIECE_DEFS.slice(0, 23).some(cells => pieceCanFitAnywhere(cells));
+}
+// A random piece guaranteed to fit somewhere (caller ensures one exists)
+function rndPlaceable() {
+  const pool  = PIECE_DEFS.slice(0, 23).filter(cells => pieceCanFitAnywhere(cells));
+  const cells = pool[Math.floor(Math.random() * pool.length)];
+  return { cells, color: currentColor() };
+}
+// Refresh one tray slot, preferring a placeable piece so the player only gets
+// stuck when no move is genuinely possible anywhere on the board.
+function spawnInto(idx) {
+  slots[idx] = rnd();
+  if (!anySlotFits() && existsPlaceablePiece()) slots[idx] = rndPlaceable();
 }
 
 function bounds(cells) {
@@ -365,19 +447,76 @@ function hexToRgba(hex, a) {
   return `rgba(${r},${g},${b},${a})`;
 }
 
-// ── Line clearing (rows only — breathe config) ────────────────────────────────
+// ── Line clearing (rows, columns, and aligned 3×3 boxes) ──────────────────────
 function clearLines() {
   let completions = 0;
   const toClear = new Set();
+
+  // Full rows
   for (let r = 0; r < SZ; r++) {
     if (board[r].every(v => v)) {
       completions++;
       for (let c = 0; c < SZ; c++) toClear.add(r * SZ + c);
     }
   }
+
+  // Full columns
+  for (let c = 0; c < SZ; c++) {
+    let full = true;
+    for (let r = 0; r < SZ; r++) if (!board[r][c]) { full = false; break; }
+    if (full) {
+      completions++;
+      for (let r = 0; r < SZ; r++) toClear.add(r * SZ + c);
+    }
+  }
+
+  // Full aligned 3×3 boxes — these line up exactly with the background colour
+  // shading, so a box never crosses between shaded areas.
+  for (let br = 0; br < SZ; br += 3) {
+    for (let bc = 0; bc < SZ; bc += 3) {
+      let full = true;
+      for (let r = br; r < br + 3 && full; r++)
+        for (let c = bc; c < bc + 3; c++)
+          if (!board[r][c]) { full = false; break; }
+      if (full) {
+        completions++;
+        for (let r = br; r < br + 3; r++)
+          for (let c = bc; c < bc + 3; c++) toClear.add(r * SZ + c);
+      }
+    }
+  }
+
   for (const idx of toClear) board[Math.floor(idx / SZ)][idx % SZ] = 0;
-  if (completions > 0) score += completions * SZ; // score kept dormant
+
+  // Track cleared cells internally (never displayed). Every 81 cleared cells —
+  // a full grid's worth — gently cycle all live blocks to the next colour.
+  const cleared = toClear.size;
+  if (cleared > 0) {
+    const prevMilestone = Math.floor(score / 81);
+    score += cleared;
+    const newMilestone = Math.floor(score / 81);
+    if (newMilestone > prevMilestone) advanceColor(newMilestone - prevMilestone);
+  }
   return completions;
+}
+
+// ── Colour cycling ────────────────────────────────────────────────────────────
+function advanceColor(steps) {
+  colorIndex = (colorIndex + steps) % PIECE_COLORS.length;
+  // Recolour only the unplaced tray pieces; placed blocks keep their colour.
+  slots.forEach(s => { if (s) s.color = currentColor(); });
+  softFlash(currentColor());
+}
+
+function softFlash(color) {
+  const f = document.getElementById('flash');
+  if (!f) return;
+  f.style.transition = 'none';
+  f.style.background = color;
+  f.style.opacity    = '0.22';
+  void f.offsetWidth;                       // force reflow so the fade-out animates
+  f.style.transition = 'opacity 0.9s ease';
+  f.style.opacity    = '0';
 }
 
 // ── Game-over check ───────────────────────────────────────────────────────────
@@ -537,9 +676,8 @@ function gridSnap(mx, my) {
           place(drag.piece, snap.row, snap.col);
           clearLines();
           drawScores(); // dormant
-          // Score never drives completion (targetScore = Infinity)
-          slots[drag.slotIdx] = rnd();
-          if (isGameOver()) showGameOverScreen();
+          spawnInto(drag.slotIdx);
+          if (isGameOver()) showNoMoves();
         }
       }
     }
@@ -563,6 +701,31 @@ function showGameOverScreen() {
   document.getElementById('gameover-screen').style.display = 'flex';
 }
 
+// Calm end — only reached when no piece can be placed anywhere. A gentle line
+// above the grid and a floating reset beneath it. No score, no urgency.
+function showNoMoves() {
+  dead = true;
+  drag = null;
+  over = null;
+  document.getElementById('ghost').style.display = 'none';
+  document.getElementById('tray').style.display  = 'none';
+  const msg = document.getElementById('calm-msg');
+  const btn = document.getElementById('reset-btn');
+  msg.style.display = 'block';
+  btn.style.display = 'block';
+  void msg.offsetWidth;                       // reflow so the fade-in animates
+  msg.style.opacity = '1';
+  btn.style.opacity = '1';
+}
+
+function resetGame() {
+  const msg = document.getElementById('calm-msg');
+  const btn = document.getElementById('reset-btn');
+  msg.style.opacity = '0'; msg.style.display = 'none';
+  btn.style.opacity = '0'; btn.style.display = 'none';
+  startGame();
+}
+
 function showGoodbyeScreen() {
   dead = true;
   drag = null;
@@ -584,6 +747,7 @@ function endGameEarly() {
 // ── Game lifecycle ────────────────────────────────────────────────────────────
 function startGame() {
   score         = 0;
+  colorIndex    = 0;
   dead          = false;
   drag          = null;
   over          = null;

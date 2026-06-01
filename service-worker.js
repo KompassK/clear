@@ -2,7 +2,7 @@
 // Network-first for the HTML so updated versions land as soon as the device is
 // online (cache is only an offline fallback). Other assets stay cache-first.
 // Bump CACHE_NAME by one whenever index.html or any cached file changes.
-const CACHE_NAME = 'clear-v1';
+const CACHE_NAME = 'clear-v3';
 
 const ASSETS = [
   './',
