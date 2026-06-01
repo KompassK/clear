@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Block Puzzle</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#f4ece0">
+<!-- iOS PWA -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Block Puzzle">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+:root {
+  --bg-top:     #f4ece0;
+  --bg-bottom:  #ece1cf;
+  --ink:        #9c8f7a;
+  --ink-strong: #5d513c;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { overflow: hidden; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: max(20px, env(safe-area-inset-top));
+  padding-bottom: env(safe-area-inset-bottom);
+  min-height: 100vh;
+  overflow: hidden;
+  background: linear-gradient(160deg, var(--bg-top) 0%, var(--bg-bottom) 100%);
+  background-attachment: fixed;
+  color: var(--ink);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* ── Game wrapper — scaled to fit any viewport ───────────────────────────── */
+#game-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 380px;
+  transform-origin: top center;
+}
+
+/* ── Header + task line (dormant — hidden) ───────────────────────────────── */
+#hdr       { display: none; }
+#task-line { display: none; }
+
+/* ── Board ───────────────────────────────────────────────────────────────── */
+#board {
+  display: grid;
+  grid-template-columns: repeat(9, 40px);
+  grid-template-rows: repeat(9, 40px);
+  gap: 2px;
+  background: #C4A882;
+  padding: 2px;
+  touch-action: none;
+}
+.cell { width: 40px; height: 40px; }
+
+/* ── Piece tray ──────────────────────────────────────────────────────────── */
+#tray {
+  display: flex;
+  gap: 24px;
+  margin-top: 24px;
+}
+.slot {
+  width: 108px;
+  height: 108px;
+  border: 2px dashed #C4A882;
+  position: relative;
+  cursor: grab;
+  touch-action: none;
+}
+.slot.dragging { opacity: 0.3; cursor: grabbing; }
+.slot.used     { opacity: 0.2; cursor: default; }
+.pcell {
+  position: absolute;
+  border: 1px solid rgba(0,0,0,0.1);
+}
+
+/* ── Drag ghost ──────────────────────────────────────────────────────────── */
+#ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  display: none;
+  z-index: 999;
+  touch-action: none;
+  will-change: transform;
+  filter: drop-shadow(2px 2px 4px rgba(92,76,56,0.35));
+}
+.gcell {
+  position: absolute;
+  opacity: 0.85;
+  border: 1px solid rgba(0,0,0,0.15);
+}
+
+/* ── End screens (game over + completion dormant) ────────────────────────── */
+#completion-screen, #gameover-screen {
+  position: fixed;
+  inset: 0;
+  background: linear-gradient(160deg, var(--bg-top) 0%, var(--bg-bottom) 100%);
+  z-index: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.end-screen-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  padding: 40px 32px;
+  max-width: 340px;
+  text-align: center;
+}
+.end-screen-msg {
+  font-size: 19px;
+  font-weight: 500;
+  color: var(--ink-strong);
+  line-height: 1.55;
+  letter-spacing: 0.02em;
+}
+.end-screen-btn {
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.62);
+  color: var(--ink-strong);
+  padding: 11px 36px;
+  box-shadow: 0 1px 3px rgba(92, 76, 56, 0.16);
+  -webkit-appearance: none;
+  appearance: none;
+  touch-action: manipulation;
+}
+.end-screen-btn:active { background: rgba(255, 255, 255, 0.85); }
+.end-screen-btn-row {
+  display: flex;
+  gap: 14px;
+  justify-content: center;
+}
+
+/* ── Goodbye screen ──────────────────────────────────────────────────────── */
+#goodbye-screen {
+  position: fixed;
+  inset: 0;
+  background: #1a1208;
+  z-index: 800;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+.goodbye-title {
+  font-size: 30px;
+  font-weight: bold;
+  color: var(--bg-top);
+  letter-spacing: -0.5px;
+}
+.goodbye-msg {
+  font-size: 17px;
+  color: rgba(244, 236, 224, 0.55);
+}
+.goodbye-footer {
+  position: absolute;
+  bottom: 36px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.goodbye-arrow {
+  font-size: 26px;
+  color: rgba(244, 236, 224, 0.45);
+  animation: pulse-up 2.4s ease-in-out infinite;
+}
+.goodbye-swipe {
+  font-size: 11px;
+  color: rgba(244, 236, 224, 0.22);
+  text-transform: uppercase;
+  letter-spacing: .12em;
+}
+@keyframes pulse-up {
+  0%, 100% { opacity: 0.3; transform: translateY(0); }
+  50%       { opacity: 0.8; transform: translateY(-8px); }
+}
+</style>
+</head>
+<body>
+<div id="game-wrap">
+
+<!-- Header — dormant, hidden via CSS; elements kept so drawScores() doesn't error -->
+<div id="hdr">
+  <div class="hbox">
+    <span class="hlabel">Best Time</span>
+    <span id="bt" class="hval">--:--</span>
+  </div>
+  <div class="hbox">
+    <span class="hlabel">Score</span>
+    <span id="sc" class="hval">0</span>
+  </div>
+</div>
+
+<div id="task-line"></div>
+<div id="board"></div>
+<div id="tray" style="display:none"></div>
+<div id="ghost"></div>
+<button id="end-game-btn" style="display:none" onclick="endGameEarly()">End Game</button>
+
+</div><!-- /#game-wrap -->
+
+<!-- Completion screen — dormant (targetScore = Infinity, never triggered) -->
+<div id="completion-screen" style="display:none">
+  <div class="end-screen-inner">
+    <div class="end-screen-msg">Well done.</div>
+    <button class="end-screen-btn" onclick="showGoodbyeScreen()">I'm Done</button>
+  </div>
+</div>
+
+<!-- Game over screen -->
+<div id="gameover-screen" style="display:none">
+  <div class="end-screen-inner">
+    <div class="end-screen-msg">The grid filled up.</div>
+    <div class="end-screen-btn-row">
+      <button class="end-screen-btn" onclick="returnToModeSelect()">Try Again</button>
+      <button class="end-screen-btn" onclick="showGoodbyeScreen()">I'm Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- Goodbye screen -->
+<div id="goodbye-screen" style="display:none">
+  <div class="goodbye-title">Block Puzzle</div>
+  <div class="goodbye-msg">See you next time.</div>
+  <div class="goodbye-footer">
+    <div class="goodbye-arrow">↑</div>
+    <div class="goodbye-swipe">swipe up to leave</div>
+  </div>
+</div>
+
+<script>
+// ── Constants ─────────────────────────────────────────────────────────────────
+
+const SZ   = 9;
+const CS   = 40;
+const GAP  = 2;
+const STEP = CS + GAP;
+
+// Alternating background colours for the nine 3×3 boxes
+const BOX_COLORS = ['#E8DDD0', '#F5EFE6'];
+
+// Colour palette – one is picked at random when a piece spawns (unchanged)
+const PIECE_COLORS = ['#59B292', '#FFC94D', '#FA6781', '#7B6EA6', '#4E9FBC', '#F4A556'];
+
+// All 26 piece shapes, indexed 0–25
+const PIECE_DEFS = [
+  /* 0 */ [[0,0]],
+  /* 1 */ [[0,0],[0,1]],
+  /* 2 */ [[0,0],[1,0]],
+  /* 3 */ [[0,0],[0,1],[0,2]],
+  /* 4 */ [[0,0],[1,0],[2,0]],
+  /* 5 */ [[0,0],[0,1],[1,0]],
+  /* 6 */ [[0,0],[0,1],[1,1]],
+  /* 7 */ [[0,0],[1,0],[1,1]],
+  /* 8 */ [[0,1],[1,0],[1,1]],
+  /* 9 */ [[0,0],[0,1],[1,0],[1,1]],
+  /*10 */ [[0,0],[0,1],[0,2],[0,3]],
+  /*11 */ [[0,0],[1,0],[2,0],[3,0]],
+  /*12 */ [[0,0],[0,1],[0,2],[1,0]],
+  /*13 */ [[0,0],[0,1],[0,2],[1,2]],
+  /*14 */ [[0,0],[1,0],[2,0],[2,1]],
+  /*15 */ [[0,0],[1,0],[2,0],[0,1]],
+  /*16 */ [[0,1],[1,1],[2,0],[2,1]],
+  /*17 */ [[0,0],[0,1],[1,1],[2,1]],
+  /*18 */ [[0,0],[0,1],[0,2],[0,3],[0,4]],
+  /*19 */ [[0,0],[1,0],[2,0],[3,0],[4,0]],
+  /*20 */ [[0,0],[0,1],[1,0],[1,1],[2,0],[2,1]],
+  /*21 */ [[0,0],[0,1],[0,2],[1,0],[1,1],[1,2]],
+  /*22 */ [[0,0],[0,1],[0,2],[1,0],[1,1],[1,2],[2,0],[2,1],[2,2]],
+  /*23 */ [[0,0],[1,0],[2,0],[2,1],[2,2]],
+  /*24 */ [[0,1],[1,0],[1,1],[1,2],[2,1]],
+  /*25 */ [[0,0],[1,0],[1,1],[2,0],[2,1],[2,2]],
+];
+
+// ── Mode configuration (dormant — no mode selection shown) ────────────────────
+const MODES = {
+  breathe: { locked: 0, batchRefresh: false, scoreCols: false, scoreBoxes: false, allPieces: false, swaps: 2 },
+  focus:   { locked: 4, batchRefresh: true,  scoreCols: true,  scoreBoxes: false, allPieces: false, swaps: 2 },
+  flow:    { locked: 8, batchRefresh: true,  scoreCols: true,  scoreBoxes: true,  allPieces: true,  swaps: 1 },
+};
+const MODE_COLORS = { breathe: '#59B292', focus: '#4E9FBC', flow: '#7B6EA6' };
+
+// ── Persistence (dormant) ─────────────────────────────────────────────────────
+const BT_KEYS = { breathe: 'bp_bt_breathe', focus: 'bp_bt_focus', flow: 'bp_bt_flow' };
+function loadBestTime(mode) {
+  const v = localStorage.getItem(BT_KEYS[mode]);
+  return v !== null ? parseInt(v, 10) : null;
+}
+function saveBestTime(mode, secs) { localStorage.setItem(BT_KEYS[mode], secs); }
+function formatTime(secs) {
+  if (secs === null) return '--:--';
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+}
+
+// ── Game state ────────────────────────────────────────────────────────────────
+let board         = [];
+let slots         = [];
+let drag          = null;
+let over          = null;
+let dead          = false;
+let score         = 0;            // dormant — not displayed, not driving progression
+let currentMode   = 'breathe';    // fixed — no mode selection
+let gameStartTime = null;
+
+// ── Session / intention state (dormant — no timer, no pre-screens) ────────────
+let selectedMins     = null;
+let selectedActivity = null;
+let sessionTimer     = null;
+let timerEndTime     = null;
+let targetScore      = Infinity;  // dormant — completion screen never triggered
+
+// ── Piece helpers ─────────────────────────────────────────────────────────────
+
+function rnd() {
+  const pool  = PIECE_DEFS.slice(0, 23); // breathe pool
+  const cells = pool[Math.floor(Math.random() * pool.length)];
+  const color = PIECE_COLORS[Math.floor(Math.random() * PIECE_COLORS.length)];
+  return { cells, color };
+}
+
+function bounds(cells) {
+  let mr = 0, mc = 0;
+  cells.forEach(([r, c]) => { if (r > mr) mr = r; if (c > mc) mc = c; });
+  return { rows: mr + 1, cols: mc + 1 };
+}
+
+function canFit(cells, r0, c0) {
+  return cells.every(([dr, dc]) => {
+    const r = r0 + dr, c = c0 + dc;
+    return r >= 0 && r < SZ && c >= 0 && c < SZ && !board[r][c];
+  });
+}
+
+function place({ cells, color }, r0, c0) {
+  cells.forEach(([dr, dc]) => { board[r0 + dr][c0 + dc] = color; });
+}
+
+function hexToRgba(hex, a) {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r},${g},${b},${a})`;
+}
+
+// ── Line clearing (rows only — breathe config) ────────────────────────────────
+function clearLines() {
+  let completions = 0;
+  const toClear = new Set();
+  for (let r = 0; r < SZ; r++) {
+    if (board[r].every(v => v)) {
+      completions++;
+      for (let c = 0; c < SZ; c++) toClear.add(r * SZ + c);
+    }
+  }
+  for (const idx of toClear) board[Math.floor(idx / SZ)][idx % SZ] = 0;
+  if (completions > 0) score += completions * SZ; // score kept dormant
+  return completions;
+}
+
+// ── Game-over check ───────────────────────────────────────────────────────────
+function isGameOver() {
+  const active = slots.filter(s => s !== null);
+  if (active.length === 0) return false;
+  return active.every(({ cells }) => {
+    for (let r = 0; r < SZ; r++)
+      for (let c = 0; c < SZ; c++)
+        if (canFit(cells, r, c)) return false;
+    return true;
+  });
+}
+
+// ── Rendering ─────────────────────────────────────────────────────────────────
+function drawScores() {
+  // Dormant — header is hidden; kept so nothing throws a reference error
+  const el = document.getElementById('sc');
+  if (el) el.textContent = score;
+}
+
+function drawBoard() {
+  const cells = document.querySelectorAll('.cell');
+  const preview = new Map();
+  if (drag && over) {
+    const valid = canFit(drag.piece.cells, over.row, over.col);
+    drag.piece.cells.forEach(([dr, dc]) => {
+      const r = over.row + dr, c = over.col + dc;
+      if (r >= 0 && r < SZ && c >= 0 && c < SZ)
+        preview.set(r * SZ + c, valid ? 'valid' : 'invalid');
+    });
+  }
+  cells.forEach((el, i) => {
+    const r  = Math.floor(i / SZ), c = i % SZ;
+    const v  = board[r][c];
+    const bg = BOX_COLORS[(Math.floor(r / 3) + Math.floor(c / 3)) % 2];
+    if (preview.has(i)) {
+      el.style.background = preview.get(i) === 'valid'
+        ? hexToRgba(drag.piece.color, 0.55)
+        : 'rgba(210,60,60,0.55)';
+    } else if (v === 2) {
+      el.style.background = '#3D3D3D';
+    } else if (v) {
+      el.style.background = v;
+    } else {
+      el.style.background = bg;
+    }
+  });
+}
+
+function drawTray() {
+  const tray = document.getElementById('tray');
+  tray.innerHTML = '';
+  slots.forEach((slotObj, idx) => {
+    const slot = document.createElement('div');
+    if (slotObj === null) {
+      slot.className = 'slot used';
+    } else {
+      slot.className = 'slot' + (drag && drag.slotIdx === idx ? ' dragging' : '');
+      const { cells, color } = slotObj;
+      const b  = bounds(cells);
+      const cs = Math.min(24, Math.floor(100 / Math.max(b.rows, b.cols)));
+      const ox = Math.floor((108 - b.cols * cs) / 2);
+      const oy = Math.floor((108 - b.rows * cs) / 2);
+      cells.forEach(([r, c]) => {
+        const d = document.createElement('div');
+        d.className = 'pcell';
+        d.style.cssText = `left:${ox + c*cs}px;top:${oy + r*cs}px;` +
+                          `width:${cs-1}px;height:${cs-1}px;background:${color}`;
+        slot.appendChild(d);
+      });
+    }
+    tray.appendChild(slot);
+  });
+}
+
+// ── Ghost ─────────────────────────────────────────────────────────────────────
+function buildGhost({ cells, color }) {
+  const ghost = document.getElementById('ghost');
+  ghost.innerHTML = '';
+  cells.forEach(([r, c]) => {
+    const d = document.createElement('div');
+    d.className = 'gcell';
+    d.style.cssText = `left:${c*CS}px;top:${r*CS}px;` +
+                      `width:${CS-1}px;height:${CS-1}px;background:${color}`;
+    ghost.appendChild(d);
+  });
+  ghost.style.display = 'block';
+}
+
+function moveGhost(mx, my) {
+  const { rows, cols } = bounds(drag.piece.cells);
+  const ghost    = document.getElementById('ghost');
+  const wrapRect = document.getElementById('game-wrap').getBoundingClientRect();
+  const scale  = wrapRect.width / 380;
+  const localX = (mx - wrapRect.left) / scale;
+  const localY = (my - wrapRect.top)  / scale;
+  ghost.style.transform = `translate3d(${localX - cols * CS / 2}px, ${localY - rows * CS / 2}px, 0)`;
+}
+
+// ── Grid snap ─────────────────────────────────────────────────────────────────
+function gridSnap(mx, my) {
+  const rect    = document.getElementById('board').getBoundingClientRect();
+  const NATIVE_W = SZ * CS + (SZ - 1) * GAP + 2 * GAP; // 380
+  const scale   = rect.width / NATIVE_W;
+  const { rows, cols } = bounds(drag.piece.cells);
+  const localX  = (mx - rect.left) / scale;
+  const localY  = (my - rect.top)  / scale;
+  return {
+    row: Math.round((localY - rows * CS / 2 - GAP) / STEP),
+    col: Math.round((localX - cols * CS / 2 - GAP) / STEP),
+  };
+}
+
+// ── Pointer Events drag ───────────────────────────────────────────────────────
+(function () {
+  const tray    = document.getElementById('tray');
+  const boardEl = document.getElementById('board');
+  const ghost   = document.getElementById('ghost');
+
+  // Drag start
+  tray.addEventListener('pointerdown', e => {
+    if (dead) return;
+    const slotEl = e.target.closest('.slot:not(.used)');
+    if (!slotEl) return;
+    const idx = Array.from(tray.children).indexOf(slotEl);
+    if (idx < 0 || !slots[idx]) return;
+    e.preventDefault();
+    drag = { slotIdx: idx, piece: slots[idx] };
+    tray.setPointerCapture(e.pointerId);
+    buildGhost(drag.piece);
+    moveGhost(e.clientX, e.clientY);
+    drawTray();
+  });
+
+  // Drag move
+  tray.addEventListener('pointermove', e => {
+    if (!drag) return;
+    moveGhost(e.clientX, e.clientY);
+    const underPointer = document.elementFromPoint(e.clientX, e.clientY);
+    const overBoard = underPointer &&
+                      (underPointer === boardEl || boardEl.contains(underPointer));
+    over = overBoard ? gridSnap(e.clientX, e.clientY) : null;
+    drawBoard();
+  });
+
+  // Drop / cancel
+  function finishDrag(e, attemptPlace) {
+    if (!drag) return;
+    if (attemptPlace) {
+      const underPointer = document.elementFromPoint(e.clientX, e.clientY);
+      const overBoard = underPointer &&
+                        (underPointer === boardEl || boardEl.contains(underPointer));
+      if (overBoard) {
+        const snap = gridSnap(e.clientX, e.clientY);
+        if (canFit(drag.piece.cells, snap.row, snap.col)) {
+          place(drag.piece, snap.row, snap.col);
+          clearLines();
+          drawScores(); // dormant
+          // Score never drives completion (targetScore = Infinity)
+          slots[drag.slotIdx] = rnd();
+          if (isGameOver()) showGameOverScreen();
+        }
+      }
+    }
+    ghost.style.display = 'none';
+    drag = null;
+    over = null;
+    drawBoard();
+    drawTray();
+  }
+
+  tray.addEventListener('pointerup',     e => finishDrag(e, true));
+  tray.addEventListener('pointercancel', e => finishDrag(e, false));
+}());
+
+// ── End screens ───────────────────────────────────────────────────────────────
+function showGameOverScreen() {
+  dead = true;
+  drag = null;
+  over = null;
+  document.getElementById('ghost').style.display           = 'none';
+  document.getElementById('gameover-screen').style.display = 'flex';
+}
+
+function showGoodbyeScreen() {
+  dead = true;
+  drag = null;
+  over = null;
+  document.getElementById('ghost').style.display            = 'none';
+  document.getElementById('completion-screen').style.display = 'none';
+  document.getElementById('gameover-screen').style.display   = 'none';
+  document.getElementById('goodbye-screen').style.display    = 'flex';
+}
+
+function endGameEarly() {
+  dead = true;
+  drag = null;
+  over = null;
+  document.getElementById('ghost').style.display = 'none';
+  returnToModeSelect();
+}
+
+// ── Game lifecycle ────────────────────────────────────────────────────────────
+function startGame() {
+  score         = 0;
+  dead          = false;
+  drag          = null;
+  over          = null;
+  gameStartTime = Date.now();
+
+  board = Array.from({ length: SZ }, () => Array(SZ).fill(0));
+  slots = [rnd(), rnd(), rnd()];
+
+  document.getElementById('tray').style.display = 'flex';
+  drawBoard();
+  drawTray();
+  drawScores(); // dormant
+}
+
+function returnToModeSelect() {
+  // No mode screen — just start a fresh game immediately
+  document.getElementById('completion-screen').style.display = 'none';
+  document.getElementById('gameover-screen').style.display   = 'none';
+  document.getElementById('goodbye-screen').style.display    = 'none';
+  startGame();
+}
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+board = Array.from({ length: SZ }, () => Array(SZ).fill(0));
+
+const boardEl = document.getElementById('board');
+for (let r = 0; r < SZ; r++)
+  for (let c = 0; c < SZ; c++) {
+    const d = document.createElement('div');
+    d.className = 'cell';
+    boardEl.appendChild(d);
+  }
+
+drawBoard();
+startGame(); // straight into gameplay — no pre-screens
+
+// ── Fit game to viewport ───────────────────────────────────────────────────────
+(function fitGame() {
+  const NATIVE_W = 380;
+  function apply() {
+    const MARGIN = 16;
+    const scale = Math.min(1, (window.innerWidth - MARGIN * 2) / NATIVE_W);
+    document.getElementById('game-wrap').style.transform = `scale(${scale.toFixed(4)})`;
+  }
+  apply();
+  window.addEventListener('resize', apply);
+}());
+</script>
+<script>
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./service-worker.js');
+    });
+  }
+</script>
+</body>
+</html>
